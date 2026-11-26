@@ -19,7 +19,7 @@ After `handoff`, `send --wait`, or `collect --wait`:
 
 ## Mode choice
 
-- Independent modules, no shared files → multiple `assign`, fleet `watch`, then `collect --name` for each ready job.
+- Independent modules, no shared files → multiple `assign`, fleet `watch`, then `collect --name` for each ready job; `stop --name <name> --yes` once a worker is no longer needed.
 - Review must see implementation output → `handoff` reviewer after collect.
 - Tight loop (fix one test) → `handoff` implementer, then `send --wait` for one correction only.
 - Second correction still failing → stop the worker and change the ask. Do not ping-pong.

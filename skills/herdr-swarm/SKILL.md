@@ -73,7 +73,7 @@ Default: one reviewer, a different kind from the author, via herdr-dispatch `han
 
 ### 6. Finish
 
-Update `tree.md`, write the final summary for the human, leave `.herd-swarm/` in place — the decision log and field guide are the point of keeping them. Stop workers only per herdr-dispatch cleanup rules.
+Update `tree.md`, write the final summary for the human, leave `.herd-swarm/` in place — the decision log and field guide are the point of keeping them. Evaluate spawned worker panes per herdr-dispatch cleanup rules: stop finished leaves, reviewers, and arbiters that no longer need follow-up or human pane inspection (and do the same between waves once a leaf is merged and accepted).
 
 ## Failure modes to prevent
 

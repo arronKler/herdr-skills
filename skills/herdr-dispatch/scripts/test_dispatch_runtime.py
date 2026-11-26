@@ -379,6 +379,61 @@ else:
                 self.assertFalse(payload["ok"])
                 self.assertEqual(payload["error"], "no terminal found for job missing")
 
+    def test_stop_marks_job_and_default_watch_skips_it(self):
+        self.job("done-leaf", state="done", delivery="confirmed")
+        self.job("active-leaf", state="working", delivery="confirmed")
+        with patch.object(hd, "runtime", return_value="herdr"), \
+             patch.object(hd, "find_agent", return_value=self.agent("done-leaf", "done", 12)), \
+             patch.object(hd, "herdr_json") as herdr_json, \
+             patch.object(hd, "emit") as emit:
+            hd.cmd_stop(argparse.Namespace(cwd=str(self.cwd), name="done-leaf", yes=True))
+        herdr_json.assert_called_once_with(["pane", "close", "done-leaf-pane"])
+        self.assertTrue(emit.call_args.args[0]["ok"])
+        stopped_record = hd.load_index(self.cwd)["jobs"]["done-leaf"]
+        self.assertIn("stopped_at", stopped_record)
+        self.assertEqual(stopped_record["stopped_pane_id"], "done-leaf-pane")
+        self.assertEqual(stopped_record["status"], "done")
+
+        with patch.object(hd, "runtime", return_value="herdr"), \
+             patch.object(hd, "fleet_snapshot", return_value=([self.agent("active-leaf", "done", 12)], None)), \
+             patch.object(hd, "emit") as watch_emit:
+            hd.cmd_watch(argparse.Namespace(cwd=str(self.cwd), name=None, timeout=3000, interval=1000))
+        watched = watch_emit.call_args.args[0]
+        self.assertEqual([row["name"] for row in watched["jobs"]], ["active-leaf"])
+        self.assertEqual(watched["jobs"][0]["action"], "collect")
+
+        with patch.object(hd, "runtime", return_value="herdr"), \
+             patch.object(hd, "fleet_snapshot", return_value=([], None)), \
+             patch.object(hd, "emit") as explicit_emit:
+            hd.cmd_watch(argparse.Namespace(cwd=str(self.cwd), name=["done-leaf"], timeout=1000, interval=500))
+        explicit = explicit_emit.call_args.args[0]
+        self.assertEqual(explicit["jobs"][0]["action"], "inspect")
+        self.assertIn("stopped", explicit["jobs"][0]["error"])
+
+        # Respawning with the same name clears stopped_at.
+        hd.begin_generation(self.cwd, "done-leaf")
+        self.assertNotIn("stopped_at", hd.load_index(self.cwd)["jobs"]["done-leaf"])
+
+    def test_stop_all_jobs_leaves_no_active_watch_targets_and_unrecorded_cwd_writes_no_index(self):
+        self.job("only-leaf", state="done", delivery="confirmed")
+        with patch.object(hd, "runtime", return_value="herdr"), \
+             patch.object(hd, "find_agent", return_value=self.agent("only-leaf", "done", 12)), \
+             patch.object(hd, "herdr_json"), patch.object(hd, "emit"):
+            hd.cmd_stop(argparse.Namespace(cwd=str(self.cwd), name="only-leaf", yes=True))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                hd.cmd_watch(argparse.Namespace(cwd=str(self.cwd), name=None, timeout=1000, interval=500))
+        self.assertIn("no active recorded jobs", err.getvalue())
+
+        clean_dir = self.cwd / "clean"
+        clean_dir.mkdir()
+        with patch.object(hd, "runtime", return_value="herdr"), \
+             patch.object(hd, "find_agent", return_value=self.agent("adhoc", "idle", 1)), \
+             patch.object(hd, "herdr_json"), patch.object(hd, "emit"):
+            hd.cmd_stop(argparse.Namespace(cwd=str(clean_dir), name="adhoc", yes=True))
+        self.assertFalse((clean_dir / ".herd-dispatch" / "index.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1887,7 +1887,10 @@ def observe_job(
     ok = delivery == "confirmed" and state in {"working", *HERDR_SETTLED}
     error = None
     if not matched:
-        error = "worker missing or terminal identity changed; inspect before replacing"
+        if record.get("stopped_at"):
+            error = "worker was stopped; remove it from watch or respawn if needed"
+        else:
+            error = "worker missing or terminal identity changed; inspect before replacing"
     elif state == "error":
         if agent.get("state") == "finished":
             error = f"terminal exited with code {agent.get('exit_code')}; inspect the result"
@@ -2329,9 +2332,12 @@ def cmd_watch(args: argparse.Namespace) -> None:
     if not captain:
         die("cannot resolve captain pane")
     jobs = load_index(cwd).get("jobs", {})
-    names = args.name or [n for n, r in jobs.items() if r.get("captain_pane_id") == captain]
+    names = args.name or [
+        n for n, r in jobs.items()
+        if r.get("captain_pane_id") == captain and not r.get("stopped_at")
+    ]
     if not names:
-        die("no recorded jobs for this captain; pass --name for legacy jobs")
+        die("no active recorded jobs for this captain; pass --name for legacy or stopped jobs")
     for name in names:
         if name not in jobs:
             die(f"no recorded job named {name}")
@@ -2442,6 +2448,16 @@ def cmd_stop(args: argparse.Namespace) -> None:
         hc_json(["kill", str(pane)])
     else:
         herdr_json(["pane", "close", pane])
+    if (cwd / ".herd-dispatch" / "index.json").exists():
+        with job_lock(cwd, sanitize_name(args.name)):
+            existing = load_index(cwd).get("jobs", {}).get(args.name)
+            if existing and (not existing.get("pane_id") or existing.get("pane_id") == pane):
+                put_job(
+                    cwd,
+                    args.name,
+                    {"stopped_at": now_iso(), "stopped_pane_id": pane},
+                    generation=existing.get("generation") or expected_generation(cwd, args.name),
+                )
     emit({"ok": True, "stopped": args.name, "pane_id": pane})
 
 

@@ -49,6 +49,7 @@ If `status` is `blocked`, inspect the approval/question and show it to the human
 | `collect` | inbox harvest | optional | Pull assign results later |
 | `watch` | fleet monitor | up to 30s by default | Check all jobs with one snapshot per cycle |
 | `models` | — | no | List live model ids for one `--kind` |
+| `stop` | — | no | Close a finished worker pane or kill an `hc` terminal you spawned (`--yes`) |
 
 Script path (resolve relative to this skill): `scripts/herd-dispatch`.
 
@@ -69,7 +70,7 @@ python3 scripts/herd-dispatch assign \
   --message-file .herd-dispatch/jobs/impl-auth/input.md
 ```
 
-Returns once prompt delivery is confirmed or the bounded confirmation window expires. Dispatch the other independent jobs, then supervise the whole wave with `watch`; collect each settled job. Continue the authorized task rather than ending the turn with only a promise to collect later.
+Returns once prompt delivery is confirmed or the bounded confirmation window expires. Dispatch the other independent jobs, then supervise the whole wave with `watch`; collect each settled job, and stop finished workers you no longer need (see `## Cleanup`). Continue the authorized task rather than ending the turn with only a promise to collect later.
 
 ```bash
 python3 scripts/herd-dispatch watch --name impl-auth --timeout 30000
@@ -117,11 +118,11 @@ python3 "$SKILL_DIR/scripts/herd-dispatch" watch \
 
 One read-only fleet snapshot checks every selected job each cycle. The command returns on a lifecycle/delivery change, a settled/blocked/missing worker, or the time budget. Read every row:
 
-- `action: collect`: run `collect --name <name>` without a long wait, then read the deliverable.
+- `action: collect`: run `collect --name <name>` without a long wait, read the deliverable, and stop the worker if no follow-up or human pane inspection is needed.
 - `action: inspect`: inspect `result --name <name> --refresh` and the error; handle missing workers or approval gates without replaying the task.
 - `action: wait`: keep monitoring. `delivery: unconfirmed` may still become confirmed; elapsed time alone never authorizes a resend.
 
-Omit `--name` to monitor jobs recorded for this captain in this cwd; use explicit names for the current wave or legacy jobs without captain ownership metadata. Remove handled jobs from the next watch call. `watch` does not harvest reports, merge code, send input, or approve anything. It reports runtime lifecycle, not provider error classification or evidence of productive work; inspect a settled worker's reply even when no files changed.
+Omit `--name` to monitor active (non-stopped) jobs recorded for this captain in this cwd; use explicit names for the current wave or legacy jobs without captain ownership metadata. Remove handled jobs from the next watch call. `watch` does not harvest reports, merge code, send input, or approve anything. It reports runtime lifecycle, not provider error classification or evidence of productive work; inspect a settled worker's reply even when no files changed.
 
 Keep fleet supervision on a 30–60s cadence while doing independent work. Pi can run bounded watch calls; Codex/Cursor should keep reading any background process handle returned by their command tool. Only end a turn with pending jobs when a real continuation mechanism is armed or the user asked to pause. Do not assume a future user message will restart collection. Merge serially; monitor all workers together.
 
@@ -189,7 +190,12 @@ Do not default `--kind grok` for a worker. Grok's first prompt often never start
 
 ## Cleanup
 
-Leave workers up when the human may inspect panes or terminals. Stop only workers you spawned:
+After collecting a worker's result (or finishing a parallel wave), judge whether its pane or terminal is still needed rather than leaving finished workers open by default:
+
+- **Stop it** once its result is collected and read, no follow-up `send` or revision round is expected (e.g., one-off exploration, completed review, merged/accepted implementation, or a finished earlier wave), and the user did not ask to keep panes or terminals open. `stop` preserves `.herd-dispatch/jobs/<name>/` deliverables and any `--worktree` directory, and marks the job stopped so later default `watch` calls skip it.
+- **Keep it up** when you expect a follow-up `send --name` (such as review fixes), when the worker is `blocked` or failed and the human needs to inspect its live pane or terminal, or when the user asked to inspect workers.
+
+Stop only workers you spawned:
 
 ```bash
 python3 scripts/herd-dispatch stop --name impl-auth --yes
@@ -206,7 +212,7 @@ herdr: `assign` / `handoff` never split the captain pane.
 - Later workers tile on that owned tab with `pane split <id> --no-focus` (explicit pane id, never `--current`). Overflow is geometric: if a split would leave a child below 40×12, or the tab already has 4 panes, the script creates `herd-2` (then `herd-3`, …).
 - Ownership is the tab id stored under `.herd-dispatch/index.json` `layouts` keyed by `workspace_id:captain_pane_id`. Do not discover tabs by label — humans rename them, and another captain may also have a tab called `herd`.
 - A stale pointer (tab closed, or no panes left) degrades to a new `tab create`. The script does not fall back to splitting the captain.
-- Always `--no-focus`. `pane rename` to the job name is best-effort. Failed starts close only the pane created for that attempt. Idle workers and their tabs stay up.
+- Always `--no-focus`. `pane rename` to the job name is best-effort. Failed starts close only the pane created for that attempt. The script does not auto-close idle workers; close unneeded ones with `stop --name <name> --yes`.
 - Do not steal empty shells from other captains. Reuse only panes recorded in this captain's layout entry.
 
 herdr-core: `assign` / `handoff` create a child terminal of the captain with `hc run --bg --name <job> --cwd <work>`.
@@ -221,10 +227,10 @@ herdr-core: `assign` / `handoff` create a child terminal of the captain with `hc
 
 ## Efficiency
 
-- Dispatch the independent wave, then watch the whole wave and collect ready jobs promptly.
+- Dispatch the independent wave, then watch the whole wave, collect ready jobs promptly, and stop finished workers you no longer need.
 - One worker per deliverable. Do not stack nested captains.
 - Prefer `--message-file` plus `--worktree` over huge pasted context.
-- Cap live workers. If more than ten are `working`, collect or stop before spawning.
+- Cap live workers. If more than ten are `working`, collect or stop before spawning; close idle finished panes between waves so tabs and worker processes do not pile up.
 - After collect, summarize from `deliverable` if set, else `result_excerpt`.
 - If a long shell call backgrounds, retain its handle and keep reading output; prefer short fleet watch calls for supervision.
 - Judge jobs by deliverables and verification results, not by activity; busywork is not progress.
